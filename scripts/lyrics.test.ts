@@ -115,7 +115,7 @@ const itemIds = (items: Item[]) =>
 const mainDisplayIndex = (items: Item[], id: string) =>
   items.findIndex((item) => item.type === 'line' && item.line.id === id);
 
-test('the first word decides whether a background line leads its main line', () => {
+await test('the first word decides whether a background line leads its main line', () => {
   const main = makeLine('main', 'main', 0, 1000, 500);
   assert.equal(isBackgroundLineFirst(makeLine('bg', 'background', 0, 800, 100), main), true);
   assert.equal(isBackgroundLineFirst(makeLine('bg', 'background', 0, 800, 500), main), false);
@@ -127,7 +127,7 @@ test('the first word decides whether a background line leads its main line', () 
   );
 });
 
-test('background lines display before or after their main line', () => {
+await test('background lines display before or after their main line', () => {
   const main = makeLine('main', 'main', 1000, 5000, 1100);
   const leading = makeLine('bg', 'background', 900, 2000, 950, 2000, 'main');
   const trailing = makeLine('bg', 'background', 1200, 2000, 1250, 2000, 'main');
@@ -141,7 +141,7 @@ test('background lines display before or after their main line', () => {
   );
 });
 
-test('interludes stay before a group with a leading background line', () => {
+await test('interludes stay before a group with a leading background line', () => {
   const previous = makeLine('previous', 'main', 0, 1000, 0, 1000);
   const main = makeLine('main', 'main', 12000, 17000, 12500, 13000);
   const background = makeLine('bg', 'background', 12000, 16000, 12000, 16000, 'main');
@@ -155,7 +155,7 @@ test('interludes stay before a group with a leading background line', () => {
   assert.deepEqual([...state.activeIndices], [state.focusIndex]);
 });
 
-test('leading background lines share their main line motion delay', () => {
+await test('leading background lines share their main line motion delay', () => {
   const lines = [
     makeLine('previous', 'main', 0, 2000, 0, 2000),
     makeLine('main', 'main', 2500, 17000, 3000, 4000),
@@ -184,7 +184,7 @@ test('leading background lines share their main line motion delay', () => {
   assert.ok(delays[activeMainIndex]! > 0);
 });
 
-test('leading background lines keep the scroll spring of their group', () => {
+await test('leading background lines keep the scroll spring of their group', () => {
   const previous = makeLine('previous', 'main', 0, 2000, 0, 2000);
   const main = makeLine('main', 'main', 2500, 17000, 3000, 4000);
   const background = makeLine('bg', 'background', 2500, 16000, 2500, 16000, 'main');
