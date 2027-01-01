@@ -539,33 +539,28 @@ function parseBody(
 }
 
 /**
- * 逐词歌词中，前置和声可能比主行更早开始。将主行的行起点同步到两者中较早的起点，
- * 让整组在最早的声音出现时激活并结束前置间奏；逐词时间与行尾保持不变。
- * 逐行歌词不调整，保留行起点用于判断主行与和声的先后。
+ * 逐词歌词中，紧跟在主行后的非空和声可能比主行更早开始。仅当主行有逐词时间时，
+ * 才把主行的行起点同步到两者中较早的起点，让整组在最早的声音出现时激活并结束前置间奏；
+ * 逐词时间与行尾保持不变。逐行歌词、空和声和无逐词时间的主行不调整。
  */
 export function synchronizeWordTimingLineStarts(
   lines: LyricsLine[],
   timingMode: LyricsTimingMode,
 ): LyricsLine[] {
   if (timingMode !== 'word') return lines;
-  const backgroundStartByParent = new Map<string, number>();
-  for (const line of lines) {
-    if (line.role !== 'background' || !line.parent_id) continue;
-    const start = line.start_time_ms ?? line.words[0]?.start_time_ms ?? null;
-    if (start === null) continue;
-    const previous = backgroundStartByParent.get(line.parent_id);
-    if (previous === undefined || start < previous) {
-      backgroundStartByParent.set(line.parent_id, start);
-    }
-  }
-  if (backgroundStartByParent.size === 0) return lines;
-  return lines.map((line) => {
-    if (line.role !== 'main') return line;
-    const backgroundStart = backgroundStartByParent.get(line.id);
-    if (backgroundStart === undefined) return line;
+  let synchronized = false;
+  const nextLines = lines.map((line, index) => {
+    if (line.role !== 'main' || line.words.length === 0) return line;
+    // 背景行总是紧跟主行输出；不要按可能重复的 itunes:key 关联其他主行。
+    const background = lines[index + 1];
+    if (background?.role !== 'background' || background.text.length === 0) return line;
+    const backgroundStart = background.start_time_ms ?? background.words[0]?.start_time_ms ?? null;
+    if (backgroundStart === null) return line;
     if (line.start_time_ms !== null && backgroundStart >= line.start_time_ms) return line;
+    synchronized = true;
     return { ...line, start_time_ms: backgroundStart };
   });
+  return synchronized ? nextLines : lines;
 }
 
 export function parseTtmlLyrics(

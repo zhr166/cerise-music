@@ -195,6 +195,43 @@ await test('word timing starts the main line with its leading background', () =>
   assert.equal(synchronizeWordTimingLineStarts([main, trailing], 'word')[0]?.start_time_ms, 1500);
 });
 
+await test('word timing ignores an empty background', () => {
+  const main = makeLine('main', 'main', 1500, 3000, 2000, 2500);
+  const background = {
+    ...makeLine('bg', 'background', 1000, 1800, 1000, 1800, 'main'),
+    text: '',
+  };
+  assert.equal(synchronizeWordTimingLineStarts([main, background], 'word')[0]?.start_time_ms, 1500);
+});
+
+await test('word timing matches a duplicate key to its own following background', () => {
+  const first = makeLine('dup', 'main', 2000, 3000, 2000, 2500);
+  const firstBackground = makeLine('dup-bg', 'background', 1500, 1800, 1500, 1800, 'dup');
+  const second = makeLine('dup', 'main', 4000, 4500, 4000, 4200);
+  const withoutOwnBackground = synchronizeWordTimingLineStarts(
+    [first, firstBackground, second],
+    'word',
+  );
+  assert.equal(withoutOwnBackground[0]?.start_time_ms, 1500);
+  assert.equal(withoutOwnBackground[2]?.start_time_ms, 4000);
+
+  const secondBackground = makeLine('dup-bg-2', 'background', 3500, 3800, 3500, 3800, 'dup');
+  const withOwnBackground = synchronizeWordTimingLineStarts(
+    [first, firstBackground, second, secondBackground],
+    'word',
+  );
+  assert.equal(withOwnBackground[0]?.start_time_ms, 1500);
+  assert.equal(withOwnBackground[2]?.start_time_ms, 3500);
+});
+
+await test('word timing leaves a main line without word timing unchanged', () => {
+  const main = makeLine('main', 'main', 1500, 3000, null);
+  const background = makeLine('bg', 'background', 1000, 1800, 1000, 1800, 'main');
+  const synced = synchronizeWordTimingLineStarts([main, background], 'word');
+  assert.equal(synced[0]?.start_time_ms, 1500);
+  assert.equal(isBackgroundLineFirst(synced[1]!, synced[0]!), true);
+});
+
 await test('blank timed lines are filtered individually', () => {
   const emptyMain = { ...makeLine('main', 'main', 12000, 17000, 12500, 13000), text: '' };
   const background = makeLine('bg', 'background', 12000, 16000, 12000, 16000, 'main');
