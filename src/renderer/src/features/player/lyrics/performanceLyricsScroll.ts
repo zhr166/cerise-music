@@ -41,17 +41,18 @@ export const getLyricsAutoScrollOffset = ({
   interludeFocusOffset,
   leadingBackgroundHeight = 0,
 }: {
-  variant: 'side' | 'narrow';
+  variant?: 'side' | 'narrow';
   viewportHeight: number | null;
   visualShift: number;
   interludeFocusOffset: number;
   leadingBackgroundHeight?: number;
 }) => {
+  const isNarrow = variant === 'narrow';
   const baseOffset = Math.round(
-    visualShift + interludeFocusOffset - (variant === 'narrow' ? leadingBackgroundHeight : 0),
+    visualShift + interludeFocusOffset - (isNarrow ? leadingBackgroundHeight : 0),
   );
   if (viewportHeight === null) return baseOffset;
-  const alpha = variant === 'narrow' ? narrowLyricsFocusAlpha : sideLyricsFocusAlpha;
+  const alpha = isNarrow ? narrowLyricsFocusAlpha : sideLyricsFocusAlpha;
   return baseOffset + Math.round(viewportHeight * (0.5 - alpha));
 };
 
