@@ -54,6 +54,8 @@ window.runScenario = async () => {
   check(main.words.map(word => word.romanization ?? '').join('/') === 'gyang//é', 'match both timing endpoints');
   check(main.words[0].start_time_ms === 1100 && main.romanization === 'gyang é', 'preserve offset and full pronunciation');
   check(background.words[0].romanization === 'hi', 'associate background pronunciation');
+  const spacedLine = parseLyrics({ rawText: '<tt xmlns="http://www.w3.org/ns/ttml" xmlns:itunes="http://music.apple.com/lyric-ttml-internal" itunes:timing="Word"><body><div><p begin="1" end="2"><span begin="1" end="1.3">When </span><span begin="1.3" end="1.6">the </span><span begin="1.6" end="2">hands</span></p></div></body></tt>' }).lines[0];
+  check(spacedLine.words.map(word => word.text).join('') === 'When the hands', 'spaces inside timed spans survive parsing');
 
   const root = createRoot(document.getElementById('root'));
   const clock = { current: 1300 };

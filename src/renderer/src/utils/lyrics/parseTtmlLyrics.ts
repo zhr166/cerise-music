@@ -169,7 +169,7 @@ function isSimplifiedChinese(element: Element): boolean {
 }
 
 // 解析 <p> 的混合内容：主唱 span 逐字时间、纯文本、x-bg / x-translation / x-roman。
-// span 之间的空白并入前一个 word 的 text（保持 "You come" 类渲染兼容）。
+// 逐词 span 之间及 span 首尾的空格都并入相邻 word 的 text（保持 "You come" 类渲染兼容）。
 function parseContent(element: Element): TtmlContent {
   let text = '';
   const words: TtmlWord[] = [];
@@ -178,6 +178,10 @@ function parseContent(element: Element): TtmlContent {
   let translationIsSimplifiedChinese = false;
   let romanization: string | null = null;
   let background: TtmlBackground | null = null;
+  const appendWordSpace = () => {
+    const lastWord = words[words.length - 1];
+    if (lastWord && !/\s$/.test(lastWord.text)) lastWord.text += ' ';
+  };
 
   for (const child of Array.from(element.childNodes)) {
     if (child.nodeType === 3) {
@@ -186,7 +190,7 @@ function parseContent(element: Element): TtmlContent {
       if (isFormattingWhitespace) continue;
       const normalized = normalizeText(raw);
       if (normalized.trim() === '') {
-        if (words.length > 0) words[words.length - 1].text += ' ';
+        appendWordSpace();
         text += normalized;
         continue;
       }
@@ -223,11 +227,24 @@ function parseContent(element: Element): TtmlContent {
       const rawText = normalizeText(el.textContent);
       text += rawText;
       const cleanText = rawText.trim();
-      if (cleanText.length > 0) words.push({ start: begin, end, text: cleanText });
+      if (cleanText.length === 0) {
+        appendWordSpace();
+        continue;
+      }
+      // Formatted TTML often stores word separators inside timed spans ("word "). Preserve
+      // them on the previous/current word instead of trimming the span text away.
+      if (/^\s/.test(rawText)) appendWordSpace();
+      words.push({ start: begin, end, text: cleanText });
+      if (/\s$/.test(rawText)) appendWordSpace();
       continue;
     }
-    text += normalizeText(el.textContent);
+    const rawText = normalizeText(el.textContent);
+    text += rawText;
+    if (rawText.trim() === '') appendWordSpace();
   }
+
+  const lastWord = words[words.length - 1];
+  if (lastWord) lastWord.text = lastWord.text.trimEnd();
 
   return {
     text: normalizeText(text, true),
@@ -247,8 +264,11 @@ function parseBackground(element: Element): TtmlBackground {
 
   const cleanedText = stripBackgroundParens(normalizeText(text, true));
   if (words.length > 0) {
-    words[0].text = words[0].text.replace(/^[(（]+/, '').trimStart();
-    words[words.length - 1].text = words[words.length - 1].text.replace(/[)）]+$/, '').trimEnd();
+    words[0].text = words[0].text.trimStart().replace(/^[(（]+/, '').trimStart();
+    words[words.length - 1].text = words[words.length - 1].text
+      .trimEnd()
+      .replace(/[)）]+$/, '')
+      .trimEnd();
     return {
       text: cleanedText,
       words,
