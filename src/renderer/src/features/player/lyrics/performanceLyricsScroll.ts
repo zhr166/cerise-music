@@ -1,4 +1,8 @@
-import { maxLineSlideMs } from '@/features/player/lyrics/constants';
+import {
+  maxLineSlideMs,
+  narrowLyricsFocusAlpha,
+  sideLyricsFocusAlpha,
+} from '@/features/player/lyrics/constants';
 
 export const lineChangeEasing = 'cubic-bezier(0.4, 0.1, 0, 1)';
 /** 换行滑动的最短时间，也是换行的最小提前量。 */
@@ -28,6 +32,28 @@ export function getRowOpacity(index: number, focusIndex: number): number {
 /** 该行在换行时比焦点行晚多久起步。 */
 export const getLineSlideDelayMs = (index: number, focusIndex: number) =>
   followingRowDelaysMs[Math.min(Math.max(0, index - focusIndex), followingRowDelaysMs.length - 1)];
+
+/** 性能模式自动滚动偏移；窄布局还要为当前组上方的前置和声留出可见高度。 */
+export const getLyricsAutoScrollOffset = ({
+  variant,
+  viewportHeight,
+  visualShift,
+  interludeFocusOffset,
+  leadingBackgroundHeight = 0,
+}: {
+  variant: 'side' | 'narrow';
+  viewportHeight: number | null;
+  visualShift: number;
+  interludeFocusOffset: number;
+  leadingBackgroundHeight?: number;
+}) => {
+  const baseOffset = Math.round(
+    visualShift + interludeFocusOffset - (variant === 'narrow' ? leadingBackgroundHeight : 0),
+  );
+  if (viewportHeight === null) return baseOffset;
+  const alpha = variant === 'narrow' ? narrowLyricsFocusAlpha : sideLyricsFocusAlpha;
+  return baseOffset + Math.round(viewportHeight * (0.5 - alpha));
+};
 
 /** 换行比下一行开唱提前多久：行间空隙越长越早，两行紧接时也留出最短的滑动时间。 */
 export const getLineLeadMs = (gapMs: number) =>

@@ -541,6 +541,36 @@ function parseBody(
   return { lines, hasWords };
 }
 
+/**
+ * 逐词歌词中，前置和声可能比主行更早开始。将主行的行起点同步到两者中较早的起点，
+ * 让整组在最早的声音出现时激活并结束前置间奏；逐词时间与行尾保持不变。
+ * 逐行歌词不调整，保留行起点用于判断主行与和声的先后。
+ */
+export function synchronizeWordTimingLineStarts(
+  lines: LyricsLine[],
+  timingMode: LyricsTimingMode,
+): LyricsLine[] {
+  if (timingMode !== 'word') return lines;
+  const backgroundStartByParent = new Map<string, number>();
+  for (const line of lines) {
+    if (line.role !== 'background' || !line.parent_id) continue;
+    const start = line.start_time_ms ?? line.words[0]?.start_time_ms ?? null;
+    if (start === null) continue;
+    const previous = backgroundStartByParent.get(line.parent_id);
+    if (previous === undefined || start < previous) {
+      backgroundStartByParent.set(line.parent_id, start);
+    }
+  }
+  if (backgroundStartByParent.size === 0) return lines;
+  return lines.map((line) => {
+    if (line.role !== 'main') return line;
+    const backgroundStart = backgroundStartByParent.get(line.id);
+    if (backgroundStart === undefined) return line;
+    if (line.start_time_ms !== null && backgroundStart >= line.start_time_ms) return line;
+    return { ...line, start_time_ms: backgroundStart };
+  });
+}
+
 export function parseTtmlLyrics(
   rawText: string,
   options: ParseTtmlLyricsOptions = {},
@@ -614,6 +644,8 @@ export function parseTtmlLyrics(
         ? 'line'
         : 'none';
   }
+
+  lines = synchronizeWordTimingLineStarts(lines, timingMode);
 
   // itunes:timing 是权威模式。逐行/无时间文档即使包含用于排版的 timed span，
   // 也不能让渲染层误判成逐字卡拉 OK。

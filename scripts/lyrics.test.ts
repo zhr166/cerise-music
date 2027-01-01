@@ -72,9 +72,12 @@ const makeLine = (
 const { isBackgroundLineFirst } = (await load('utils/lyrics/backgroundLyricOrder.ts')) as {
   isBackgroundLineFirst: (backgroundLine: Line, mainLine: Line) => boolean;
 };
-const { buildDisplayItems, getActiveLyricsState } = (await load(
-  'features/player/lyrics/lyricsDisplay.ts',
-)) as {
+const {
+  buildDisplayItems,
+  getActiveLyricsState,
+  getLeadingBackgroundHeight,
+  getLeadingBackgroundIndices,
+} = (await load('features/player/lyrics/lyricsDisplay.ts')) as {
   buildDisplayItems: (lines: Line[], hasTimestamps: boolean) => Item[];
   getActiveLyricsState: (
     displayItems: Item[],
@@ -83,6 +86,27 @@ const { buildDisplayItems, getActiveLyricsState } = (await load(
     timingStrategy: undefined,
     isTtml: boolean,
   ) => ActiveState;
+  getLeadingBackgroundIndices: (displayItems: Item[], displayIndex: number) => number[];
+  getLeadingBackgroundHeight: (
+    displayItems: Item[],
+    displayIndex: number,
+    activeIndices: ReadonlySet<number>,
+    backgroundHeights: Readonly<Record<number, number>>,
+  ) => number;
+};
+const { synchronizeWordTimingLineStarts } = (await load('utils/lyrics/parseTtmlLyrics.ts')) as {
+  synchronizeWordTimingLineStarts: (lines: Line[], timingMode: 'none' | 'line' | 'word') => Line[];
+};
+const { getLyricsAutoScrollOffset } = (await load(
+  'features/player/lyrics/performanceLyricsScroll.ts',
+)) as {
+  getLyricsAutoScrollOffset: (args: {
+    variant: 'side' | 'narrow';
+    viewportHeight: number | null;
+    visualShift: number;
+    interludeFocusOffset: number;
+    leadingBackgroundHeight?: number;
+  }) => number;
 };
 const { getAnimatedLyricsMotionDelays, getAnimatedLyricsSpringParams } = (await load(
   'features/player/lyrics/animatedLyricsMotion.ts',
@@ -152,7 +176,88 @@ await test('interludes stay before a group with a leading background line', () =
   const state = getActiveLyricsState(items, lines, 11.6, undefined, true);
   assert.equal(items[state.focusIndex]?.type, 'line');
   assert.equal(state.focusIndex, mainDisplayIndex(items, 'main'));
-  assert.deepEqual([...state.activeIndices], [state.focusIndex]);
+  const backgroundIndex = items.findIndex((item) => item.type === 'line' && item.line.id === 'bg');
+  assert.deepEqual(
+    [...state.activeIndices].sort((a, b) => a - b),
+    [backgroundIndex, state.focusIndex],
+  );
+});
+
+await test('word timing starts the main line with its leading background', () => {
+  const main = makeLine('main', 'main', 1500, 3000, 2000, 2500);
+  const background = makeLine('bg', 'background', 1000, 1800, 1000, 1800, 'main');
+  const synced = synchronizeWordTimingLineStarts([main, background], 'word');
+  assert.equal(synced[0]?.start_time_ms, 1000);
+  assert.equal(synced[0]?.end_time_ms, 3000);
+  assert.equal(synced[0]?.words[0]?.start_time_ms, 2000);
+  assert.equal(synchronizeWordTimingLineStarts([main, background], 'line')[0]?.start_time_ms, 1500);
+  const trailing = makeLine('bg', 'background', 2500, 2800, 2500, 2800, 'main');
+  assert.equal(synchronizeWordTimingLineStarts([main, trailing], 'word')[0]?.start_time_ms, 1500);
+});
+
+await test('blank timed lines are filtered individually', () => {
+  const emptyMain = { ...makeLine('main', 'main', 12000, 17000, 12500, 13000), text: '' };
+  const background = makeLine('bg', 'background', 12000, 16000, 12000, 16000, 'main');
+  assert.deepEqual(itemIds(buildDisplayItems([emptyMain, background], true)), ['bg']);
+
+  const main = makeLine('main', 'main', 1000, 3000, 1000, 2000);
+  const emptyBackground = {
+    ...makeLine('bg', 'background', 2000, 2500, 2000, 2500, 'main'),
+    text: '',
+  };
+  assert.deepEqual(itemIds(buildDisplayItems([main, emptyBackground], true)), ['main']);
+});
+
+await test('narrow focus reserves the leading background height', () => {
+  const lines = [
+    makeLine('main', 'main', 2500, 17000, 3000, 4000),
+    makeLine('bg', 'background', 2500, 16000, 2500, 16000, 'main'),
+  ];
+  const items = buildDisplayItems(lines, true);
+  const mainIndex = mainDisplayIndex(items, 'main');
+  const backgroundIndex = items.findIndex((item) => item.type === 'line' && item.line.id === 'bg');
+  assert.deepEqual(getLeadingBackgroundIndices(items, mainIndex), [backgroundIndex]);
+  assert.equal(
+    getLeadingBackgroundHeight(items, mainIndex, new Set([backgroundIndex, mainIndex]), {
+      [backgroundIndex]: 32,
+    }),
+    32,
+  );
+  assert.equal(
+    getLeadingBackgroundHeight(items, mainIndex, new Set([mainIndex]), {
+      [backgroundIndex]: 32,
+    }),
+    0,
+  );
+  const base = getLyricsAutoScrollOffset({
+    variant: 'narrow',
+    viewportHeight: 700,
+    visualShift: 0,
+    interludeFocusOffset: 0,
+  });
+  const withLeadingBackground = getLyricsAutoScrollOffset({
+    variant: 'narrow',
+    viewportHeight: 700,
+    visualShift: 0,
+    interludeFocusOffset: 0,
+    leadingBackgroundHeight: 32,
+  });
+  assert.equal(base - withLeadingBackground, 32);
+  assert.equal(
+    getLyricsAutoScrollOffset({
+      variant: 'side',
+      viewportHeight: 700,
+      visualShift: 0,
+      interludeFocusOffset: 0,
+      leadingBackgroundHeight: 32,
+    }),
+    getLyricsAutoScrollOffset({
+      variant: 'side',
+      viewportHeight: 700,
+      visualShift: 0,
+      interludeFocusOffset: 0,
+    }),
+  );
 });
 
 await test('leading background lines share their main line motion delay', () => {

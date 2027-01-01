@@ -25,6 +25,7 @@ import LyricsLineItem from '@/features/player/lyrics/LyricsLineItem';
 import {
   buildDisplayItems,
   getDisplayLineGroupStartIndex,
+  getLeadingBackgroundHeight,
   getLineKaraokeEndMs,
   getLineCompressionHandoffStartMs,
   getLineEndMsByIndex,
@@ -35,6 +36,7 @@ import { performanceLyricsTimingStrategy } from '@/features/player/lyrics/timing
 import {
   getLineSlideDelayMs,
   getLineSlideMs,
+  getLyricsAutoScrollOffset,
   getRowOpacity,
   lineChangeEasing,
   PerformanceLyricsScroll,
@@ -363,16 +365,19 @@ export default function LyricsPanel({
       const visualShift = getVisualInterludeShift(displayIndex);
       const interludeFocusOffset =
         item?.type === 'interlude' ? -getInterludeFocusOffsetPx() * interludeFocusOffsetRatio : 0;
-
-      const baseOffset = Math.round(visualShift + interludeFocusOffset);
-      if (viewportSizeRef.current) {
-        const alpha = variant === 'narrow' ? narrowLyricsFocusAlpha : sideLyricsFocusAlpha;
-        const shiftUp = Math.round(viewportSizeRef.current.height * (0.5 - alpha));
-        return baseOffset + shiftUp;
-      }
-      return baseOffset;
+      const leadingBackgroundHeight =
+        variant === 'narrow'
+          ? getLeadingBackgroundHeight(displayItems, displayIndex, activeIndices, backgroundHeights)
+          : 0;
+      return getLyricsAutoScrollOffset({
+        variant,
+        viewportHeight: viewportSizeRef.current?.height ?? null,
+        visualShift,
+        interludeFocusOffset,
+        leadingBackgroundHeight,
+      });
     },
-    [displayItems, getVisualInterludeShift, variant],
+    [activeIndices, backgroundHeights, displayItems, getVisualInterludeShift, variant],
   );
 
   useEffect(() => {

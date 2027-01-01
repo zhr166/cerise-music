@@ -257,6 +257,7 @@ function AnimatedLyricsPanel({
     fallbackVisibleIndices,
   } = useAnimatedLyricsLayout({
     activeDisplayIndex,
+    activeIndices,
     activeFocusOffset:
       activeItem?.type === 'interlude'
         ? -interludeMetrics.focusOffset * interludeFocusOffsetRatio

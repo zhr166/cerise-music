@@ -94,6 +94,37 @@ export function getDisplayLineGroupStartIndex(displayItems: DisplayItem[], displ
   return startIndex;
 }
 
+/** 当前主行上方的前置和声显示项，按显示顺序返回。 */
+export function getLeadingBackgroundIndices(
+  displayItems: DisplayItem[],
+  displayIndex: number,
+): number[] {
+  const indices: number[] = [];
+  for (
+    let index = getDisplayLineGroupStartIndex(displayItems, displayIndex);
+    index < displayIndex;
+    index++
+  ) {
+    const item = displayItems[index];
+    if (item.type === 'line' && item.line.role === 'background') indices.push(index);
+  }
+  return indices;
+}
+
+/** 窄布局定位时，当前主行上方已展开和声占据的高度。 */
+export function getLeadingBackgroundHeight(
+  displayItems: DisplayItem[],
+  displayIndex: number,
+  activeIndices: ReadonlySet<number>,
+  backgroundHeights: Readonly<Record<number, number>>,
+): number {
+  let height = 0;
+  for (const index of getLeadingBackgroundIndices(displayItems, displayIndex)) {
+    if (activeIndices.has(index)) height += backgroundHeights[index] ?? 0;
+  }
+  return height;
+}
+
 const getPreFirstLineState = (
   displayItems: DisplayItem[],
   currentMs: number,
@@ -564,7 +595,11 @@ export function getActiveLyricsState(
       );
       const focusIndex =
         nextMainIndex >= 0 ? nextMainIndex : Math.min(displayItems.length - 1, interludeIndex + 1);
-      return { focusIndex, activeIndices: new Set([focusIndex]) };
+      const activeIndices = new Set([focusIndex]);
+      for (const backgroundIndex of getLeadingBackgroundIndices(displayItems, focusIndex)) {
+        activeIndices.add(backgroundIndex);
+      }
+      return { focusIndex, activeIndices };
     }
     return { focusIndex: interludeIndex, activeIndices: new Set([interludeIndex]) };
   }
@@ -758,27 +793,43 @@ export function buildDisplayItems(
     return aStart - bStart || a - b;
   });
   // 展开：背景行与主行同组。背景首个词早于主行时排在主行前面，其余情况紧跟主行后面。
-  const groups = sortedIndices.map((index) => {
-    const children = childIndices.get(index) ?? [];
+  // 仍按展开后的每一项逐行过滤空白行，避免主行与和声的过滤相互影响。
+  const leadingChildren = new Set<number>();
+  const traversalOrder: number[] = [];
+  for (const index of sortedIndices) {
+    const children = childIndices.get(index);
+    if (!children) {
+      traversalOrder.push(index);
+      continue;
+    }
     const line = displayLines[index];
     const leading: number[] = [];
     const trailing: number[] = [];
     for (const childIndex of children) {
-      if (isBackgroundLineFirst(displayLines[childIndex], line)) leading.push(childIndex);
-      else trailing.push(childIndex);
+      if (isBackgroundLineFirst(displayLines[childIndex], line)) {
+        leading.push(childIndex);
+        leadingChildren.add(childIndex);
+      } else {
+        trailing.push(childIndex);
+      }
     }
-    return { index, leading, trailing };
-  });
+    traversalOrder.push(...leading, index, ...trailing);
+  }
 
-  for (const group of groups) {
-    const index = group.index;
+  let groupStartItemIndex: number | null = null;
+  for (const index of traversalOrder) {
     const line = displayLines[index];
     const isTimelineLine = line.role === 'main';
 
     if (hasTimestamps && typeof line.start_time_ms === 'number' && line.text.length === 0) {
       // 空文本时间标记行（timing-marker）不可渲染，仅维护间隙参考时间
       if (pendingEndMs === null) pendingEndMs = line.start_time_ms;
+      if (isTimelineLine) groupStartItemIndex = null;
       continue;
+    }
+
+    if (leadingChildren.has(index) && groupStartItemIndex === null) {
+      groupStartItemIndex = items.length;
     }
 
     if (
@@ -788,7 +839,7 @@ export function buildDisplayItems(
       lastLyricLineIndex < 0 &&
       line.start_time_ms >= interludeThresholdMs
     ) {
-      items.push({
+      items.splice(groupStartItemIndex ?? items.length, 0, {
         type: 'interlude',
         afterLineIndex: -1,
         startMs: 0,
@@ -796,6 +847,8 @@ export function buildDisplayItems(
         endMs: line.start_time_ms,
       });
     }
+
+    items.push({ type: 'line', line, lineIndex: index });
 
     if (
       hasTimestamps &&
@@ -806,7 +859,7 @@ export function buildDisplayItems(
     ) {
       const gapMs = line.start_time_ms - pendingEndMs;
       if (gapMs >= interludeThresholdMs) {
-        items.push({
+        items.splice(groupStartItemIndex ?? items.length - 1, 0, {
           type: 'interlude',
           afterLineIndex: lastLyricLineIndex,
           startMs: pendingEndMs,
@@ -816,14 +869,6 @@ export function buildDisplayItems(
       }
     }
 
-    for (const childIndex of group.leading) {
-      items.push({ type: 'line', line: displayLines[childIndex], lineIndex: childIndex });
-    }
-    items.push({ type: 'line', line, lineIndex: index });
-    for (const childIndex of group.trailing) {
-      items.push({ type: 'line', line: displayLines[childIndex], lineIndex: childIndex });
-    }
-
     if (isTimelineLine) {
       // 重叠行（如嵌在长句中的对唱）可能早于前一行结束，间隙从已开始各行的最晚结束点算起
       pendingEndMs =
@@ -831,6 +876,7 @@ export function buildDisplayItems(
           ? Math.max(pendingEndMs ?? line.end_time_ms, line.end_time_ms)
           : null;
       if (typeof line.start_time_ms === 'number') lastLyricLineIndex = index;
+      groupStartItemIndex = null;
     }
   }
 

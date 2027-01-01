@@ -12,6 +12,7 @@ import {
   getInterludeRowHeightPx,
   getNarrowFocusAnchorPx,
 } from '@/features/player/lyrics/layoutMetrics';
+import { getLeadingBackgroundHeight } from '@/features/player/lyrics/lyricsDisplay';
 
 const DEFAULT_LINE_HEIGHT_PX = 90;
 const OVERSCAN_PX = 300;
@@ -196,6 +197,7 @@ export function useAnimatedLyricsMeasurements(displayItems: DisplayItem[]) {
 
 interface AnimatedLyricsLayoutArgs {
   activeDisplayIndex: number;
+  activeIndices: ReadonlySet<number>;
   activeFocusOffset: number;
   displayItems: DisplayItem[];
   /** When true, the active follow target is the effective fallback window. */
@@ -210,6 +212,7 @@ interface AnimatedLyricsLayoutArgs {
 /** Derive geometry and the target window from the same measurement batch. */
 export function useAnimatedLyricsLayout({
   activeDisplayIndex,
+  activeIndices,
   activeFocusOffset,
   displayItems,
   includeActiveWindow,
@@ -277,9 +280,23 @@ export function useAnimatedLyricsLayout({
     const visualShift = visualShifts[activeDisplayIndex] ?? 0;
     const isInterlude = displayItems[activeDisplayIndex]?.type === 'interlude';
     const focusAnchor = narrowFocusAnchor?.[isInterlude ? 'interlude' : 'line'] ?? itemHeight / 2;
+    const leadingBackgroundHeight =
+      variant === 'narrow' && measurements.items === displayItems
+        ? getLeadingBackgroundHeight(
+            displayItems,
+            activeDisplayIndex,
+            activeIndices,
+            measurements.backgroundHeights,
+          )
+        : 0;
     return clamp(
       Math.round(
-        itemTop + focusAnchor + visualShift + activeFocusOffset - viewportSize.height * focusAlpha,
+        itemTop +
+          focusAnchor +
+          visualShift +
+          activeFocusOffset -
+          viewportSize.height * focusAlpha -
+          leadingBackgroundHeight,
       ),
       0,
       maxScrollY,
@@ -287,12 +304,16 @@ export function useAnimatedLyricsLayout({
   }, [
     activeDisplayIndex,
     activeFocusOffset,
+    activeIndices,
     displayItems,
     focusAlpha,
     layout.itemHeights,
     layout.itemTops,
     maxScrollY,
     narrowFocusAnchor,
+    measurements.backgroundHeights,
+    measurements.items,
+    variant,
     viewportSize.height,
     visualShifts,
   ]);
