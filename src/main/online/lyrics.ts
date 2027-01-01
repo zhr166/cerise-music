@@ -20,6 +20,62 @@ const clean = (text: string): string =>
     .toLowerCase()
     .replace(/[^\p{L}\p{N}]+/gu, ' ')
     .trim();
+const AMLL_API = 'https://api.amll.dev';
+const AMLL_MIRRORS = [
+  'https://amll-ttml-db.gbclstudio.cn',
+  'https://amll.mirror.dimeta.top/api/db',
+  'https://cdn.jsdelivr.net/gh/amll-dev/amll-ttml-db@main',
+  'https://amlldb.bikonoo.com',
+  'https://raw.githubusercontent.com/amll-dev/amll-ttml-db/main',
+];
+const amllTokens = (text: string): string[] => clean(text).split(' ').filter(Boolean);
+const containsAmllTokens = (haystack: string[], needle: string[]): boolean => {
+  if (needle.length === 0 || needle.length > haystack.length) return false;
+  for (let start = 0; start <= haystack.length - needle.length; start++) {
+    if (needle.every((token, offset) => haystack[start + offset] === token)) return true;
+  }
+  return false;
+};
+const namesFrom = (value: Json): string[] =>
+  list(value)
+    .map((name) => str(name).trim())
+    .filter(Boolean);
+const pickAmllName = (names: string[], queryTokens: string[]): string => {
+  let picked = names[0] ?? '';
+  let bestScore = 0;
+  for (const name of names) {
+    const tokens = amllTokens(name);
+    if (!tokens.length || !containsAmllTokens(queryTokens, tokens)) continue;
+    const score = tokens.length * 1000 + name.length;
+    if (score > bestScore) {
+      picked = name;
+      bestScore = score;
+    }
+  }
+  return picked;
+};
+const pickAmllArtists = (names: string[], queryTokens: string[]): string => {
+  const matched = names.filter((name) => containsAmllTokens(queryTokens, amllTokens(name)));
+  return (matched.length > 0 ? matched : names.slice(0, 1)).join(' / ');
+};
+const amllCandidate = (
+  id: string,
+  titleNames: string[],
+  artistNames: string[],
+  albumNames: string[],
+  queryTokens: string[],
+): OnlineLyricsCandidate => ({
+  provider: 'amll',
+  id,
+  title: pickAmllName(titleNames, queryTokens),
+  artist: pickAmllArtists(artistNames, queryTokens),
+  album: albumNames[0] ?? '',
+  duration_ms: 0,
+});
+const metadataValues = (entry: Json, key: string): string[] =>
+  list(field(entry, 'metadata'))
+    .filter((pair) => str(field(pair, '0')) === key)
+    .flatMap((pair) => namesFrom(field(pair, '1')));
 const get = (endpoint: string, params: Record<string, string> = {}): Promise<Json> =>
   json(url(endpoint, params), {
     headers: endpoint.includes('qq.com')
@@ -29,13 +85,85 @@ const get = (endpoint: string, params: Record<string, string> = {}): Promise<Jso
         : {},
   });
 async function amllText(path: string): Promise<string> {
-  try {
-    return await (await request(`https://amlldb.bikonoo.com/${path}`)).text();
-  } catch {
-    return (
-      await request(`https://raw.githubusercontent.com/amll-dev/amll-ttml-db/main/${path}`)
-    ).text();
+  let lastError: unknown;
+  for (const base of AMLL_MIRRORS) {
+    try {
+      return await (await request(`${base}/${path}`)).text();
+    } catch (error) {
+      lastError = error;
+    }
   }
+  throw lastError instanceof Error ? lastError : new Error('AMLL 歌词源不可用');
+}
+async function amllApiSearch(
+  keyword: string,
+  queryTokens: string[],
+): Promise<OnlineLyricsCandidate[]> {
+  const v = await get(`${AMLL_API}/v1/lyrics/search`, { q: keyword, pageSize: '60' });
+  const items = field(v, 'data', 'items');
+  if (!Array.isArray(items)) throw new Error('AMLL 搜索返回结构异常');
+  return items.flatMap((item) => {
+    const id = str(field(item, 'filename'));
+    if (!id) return [];
+    return [
+      amllCandidate(
+        id,
+        namesFrom(field(item, 'musicNames')),
+        namesFrom(field(item, 'artistNames')),
+        namesFrom(field(item, 'albumNames')),
+        queryTokens,
+      ),
+    ];
+  });
+}
+async function amllIndexSearch(
+  keyword: string,
+  queryTokens: string[],
+): Promise<OnlineLyricsCandidate[]> {
+  const text = await amllText('metadata/raw-lyrics-index.jsonl');
+  const terms = clean(keyword).split(' ').filter(Boolean);
+  const scored: { score: number; item: OnlineLyricsCandidate }[] = [];
+  for (const line of text.split('\n')) {
+    if (!line.trim()) continue;
+    let v: Json;
+    try {
+      v = JSON.parse(line) as Json;
+    } catch {
+      continue;
+    }
+    const titleNames = metadataValues(v, 'musicName');
+    const artistNames = metadataValues(v, 'artists');
+    const title = titleNames.join(' / ');
+    const artist = artistNames.join(' / ');
+    const points = terms.map((term) =>
+      clean(title).includes(term) ? 3 : clean(artist).includes(term) ? 2 : 0,
+    );
+    if (!points.length || points.includes(0)) continue;
+    const id = str(field(v, 'rawLyricFile'));
+    if (!id) continue;
+    scored.push({
+      score:
+        points.reduce<number>((total, point) => total + point, 0) +
+        (clean(title) === clean(keyword) ? 10 : 0),
+      item: amllCandidate(id, titleNames, artistNames, metadataValues(v, 'album'), queryTokens),
+    });
+  }
+  return scored
+    .sort((a, b) => b.score - a.score)
+    .slice(0, 60)
+    .map(({ item }) => item);
+}
+async function amllLyrics(id: string): Promise<string> {
+  const params = /^\d+$/.test(id) ? { id } : { filename: id };
+  // 单首歌词走接口取回，失败时才回退到镜像直链。
+  try {
+    const v = await get(`${AMLL_API}/v1/lyrics/get`, params);
+    const lyrics = str(field(v, 'data', 'lyrics'));
+    if (lyrics.trim()) return lyrics;
+  } catch {
+    // Fall back to the mirrored raw files below.
+  }
+  return await amllText(`raw-lyrics/${id}`);
 }
 async function searchSource(
   keyword: string,
@@ -182,46 +310,16 @@ async function searchSource(
         );
     }
     case 'amll': {
-      const text = await amllText('metadata/raw-lyrics-index.jsonl');
-      const scored: { score: number; item: OnlineLyricsCandidate }[] = [];
-      for (const line of text.split('\n')) {
-        if (!line.trim()) continue;
-        let v: Json;
-        try {
-          v = JSON.parse(line) as Json;
-        } catch {
-          continue;
-        }
-        const metadata = (key: string): string =>
-          list(field(v, 'metadata'))
-            .filter((entry) => field(entry, '0') === key)
-            .flatMap((entry) => list(field(entry, '1')))
-            .map(str)
-            .join(' / ');
-        const title = metadata('musicName');
-        const artist = metadata('artists');
-        const terms = clean(keyword).split(' ').filter(Boolean);
-        const points = terms.map((term) =>
-          clean(title).includes(term) ? 3 : clean(artist).includes(term) ? 2 : 0,
-        );
-        if (!points.length || points.includes(0)) continue;
-        scored.push({
-          score:
-            points.reduce<number>((a, b) => a + b, 0) + (clean(title) === clean(keyword) ? 10 : 0),
-          item: {
-            provider,
-            id: str(field(v, 'rawLyricFile')),
-            title,
-            artist,
-            album: metadata('album'),
-            duration_ms: 0,
-          },
-        });
+      const queryTokens = amllTokens(keyword);
+      // 全量索引约 1.5 MB，GitHub 直链常超过请求超时；优先使用官方搜索接口，
+      // 接口不可用或没有结果时再退回镜像索引。
+      try {
+        const fromApi = await amllApiSearch(keyword, queryTokens);
+        if (fromApi.length > 0) return fromApi;
+      } catch {
+        // Fall back to the mirrored index below.
       }
-      return scored
-        .sort((a, b) => b.score - a.score)
-        .slice(0, 60)
-        .map(({ item }) => item);
+      return await amllIndexSearch(keyword, queryTokens);
     }
   }
 }
@@ -345,7 +443,7 @@ export async function fetchLyrics(item: OnlineLyricsCandidate): Promise<OnlineLy
   };
   switch (item.provider) {
     case 'amll':
-      p.content = await amllText(`raw-lyrics/${item.id}`);
+      p.content = await amllLyrics(item.id);
       p.format = 'ttml';
       break;
     case 'netease': {

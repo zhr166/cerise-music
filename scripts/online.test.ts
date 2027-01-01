@@ -2305,33 +2305,91 @@ await test('one failed lyrics source does not hide other results', async (t) => 
   assert.deepEqual(result.candidates, [{ ...candidate, numeric_id: null }]);
   assert.equal(result.errors.length, 4);
 });
-await test('AMLL normalization matches punctuation and ranks exact titles', async (t) => {
-  t.mock.method(globalThis, 'fetch', () =>
-    textReply(
-      [
-        {
-          rawLyricFile: '1.ttml',
-          metadata: [
-            ['musicName', ['Idol']],
-            ['artists', ['YOASOBI']],
-            ['album', ['Album']],
-          ],
-        },
-        {
-          rawLyricFile: '2.ttml',
-          metadata: [
-            ['musicName', ['Unrelated']],
-            ['artists', ['Someone']],
-          ],
-        },
-      ]
-        .map((v) => JSON.stringify(v))
-        .join('\n'),
-    ),
+await test('AMLL searches the public API and selects the names that matched', async (t) => {
+  t.mock.method(globalThis, 'fetch', (input: string | URL | Request) => {
+    const endpoint = new URL(input instanceof Request ? input.url : String(input));
+    assert.equal(endpoint.hostname, 'api.amll.dev');
+    assert.equal(endpoint.pathname, '/v1/lyrics/search');
+    assert.equal(endpoint.searchParams.get('q'), 'Idol / YOASOBI');
+    assert.equal(endpoint.searchParams.get('pageSize'), '60');
+    return reply({
+      status: 200,
+      data: {
+        items: [
+          {
+            id: 1,
+            filename: 'api.ttml',
+            musicNames: ['Idol', 'Idol (Live)'],
+            artistNames: ['YOASOBI', 'Guest'],
+            albumNames: ['Idol', 'Idol (Live)'],
+          },
+        ],
+      },
+    });
+  });
+  const result = await lyrics.searchLyrics('Idol / YOASOBI', 'amll');
+  assert.deepEqual(result.errors, []);
+  assert.deepEqual(result.candidates, [
+    {
+      provider: 'amll',
+      id: 'api.ttml',
+      title: 'Idol',
+      artist: 'YOASOBI',
+      album: 'Idol',
+      duration_ms: 0,
+    },
+  ]);
+});
+await test('AMLL falls back to its index when the public API is unavailable', async (t) => {
+  t.mock.method(globalThis, 'fetch', (input: string | URL | Request) =>
+    (input instanceof Request ? input.url : String(input)).includes('api.amll.dev')
+      ? textReply('Unavailable', { status: 503 })
+      : textReply(
+          [
+            {
+              rawLyricFile: '1.ttml',
+              metadata: [
+                ['musicName', ['Idol']],
+                ['artists', ['YOASOBI']],
+                ['album', ['Album']],
+              ],
+            },
+            {
+              rawLyricFile: '2.ttml',
+              metadata: [
+                ['musicName', ['Unrelated']],
+                ['artists', ['Someone']],
+              ],
+            },
+          ]
+            .map((v) => JSON.stringify(v))
+            .join('\n'),
+        ),
   );
   const result = await lyrics.searchLyrics('Idol / YOASOBI', 'amll');
   assert.equal(result.candidates.length, 1);
   assert.equal(result.candidates[0]?.id, '1.ttml');
+});
+await test('AMLL fetches lyrics from the public API and mirrored raw files', async (t) => {
+  let apiUnavailable = false;
+  t.mock.method(globalThis, 'fetch', (input: string | URL | Request) => {
+    const endpoint = new URL(input instanceof Request ? input.url : String(input));
+    if (endpoint.hostname === 'api.amll.dev') {
+      assert.equal(endpoint.pathname, '/v1/lyrics/get');
+      assert.equal(endpoint.searchParams.get('filename'), '1.ttml');
+      if (apiUnavailable) return textReply('Unavailable', { status: 503 });
+      return reply({ status: 200, data: { lyrics: '<tt>api</tt>' } });
+    }
+    return textReply('<tt>mirror</tt>');
+  });
+  const fromApi = await lyrics.fetchLyrics({ ...candidate, provider: 'amll', id: '1.ttml' });
+  assert.equal(fromApi.format, 'ttml');
+  assert.equal(fromApi.content, '<tt>api</tt>');
+
+  apiUnavailable = true;
+  const fromMirror = await lyrics.fetchLyrics({ ...candidate, provider: 'amll', id: '1.ttml' });
+  assert.equal(fromMirror.format, 'ttml');
+  assert.equal(fromMirror.content, '<tt>mirror</tt>');
 });
 await test('YRC lyrics retain translation and romanization', async (t) => {
   t.mock.method(globalThis, 'fetch', () =>
