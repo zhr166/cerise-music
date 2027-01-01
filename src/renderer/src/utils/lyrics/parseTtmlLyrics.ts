@@ -264,11 +264,8 @@ function parseBackground(element: Element): TtmlBackground {
 
   const cleanedText = stripBackgroundParens(normalizeText(text, true));
   if (words.length > 0) {
-    words[0].text = words[0].text.trimStart().replace(/^[(（]+/, '').trimStart();
-    words[words.length - 1].text = words[words.length - 1].text
-      .trimEnd()
-      .replace(/[)）]+$/, '')
-      .trimEnd();
+    words[0].text = words[0].text.replace(/^[(（]+/, '').trimStart();
+    words[words.length - 1].text = words[words.length - 1].text.replace(/[)）]+$/, '').trimEnd();
     return {
       text: cleanedText,
       words,
