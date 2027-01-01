@@ -32,6 +32,7 @@
     "online:test": "node --test scripts/online.test.ts scripts/recommendation-cache.test.ts scripts/personal-recommendations.test.ts scripts/radio-playback.test.ts scripts/personal-radio.test.ts scripts/favorite-artists.test.ts scripts/online-years.test.ts",
     "history:dom:test": "node --test scripts/history-dom.test.ts",
     "playback:test": "node --test scripts/playback.test.ts scripts/queue-context.test.ts scripts/queue-actions.test.ts",
+    "lyrics:test": "node --test scripts/lyrics.test.ts",
     "navigation:test": "node --test scripts/navigation.test.ts scripts/navigation-dom.test.ts",
     "load:test": "node --test scripts/use-load.test.ts",
     "i18n:test": "node --test scripts/i18n.test.ts"

@@ -5,7 +5,10 @@ import {
   type AnimatedSpringParams,
 } from '@/features/player/lyrics/animatedLyricsSpring';
 import type { DisplayItem } from '@/features/player/lyrics/types';
-import { getLineKaraokeEndMs } from '@/features/player/lyrics/lyricsDisplay';
+import {
+  getDisplayLineGroupStartIndex,
+  getLineKaraokeEndMs,
+} from '@/features/player/lyrics/lyricsDisplay';
 
 const clamp = (value: number, min: number, max: number) => Math.min(max, Math.max(min, value));
 
@@ -85,10 +88,9 @@ export function getAnimatedLyricsSpringParams({
   }
 
   const currentItem = displayItems[activeDisplayIndex];
-  if (
-    currentItem.type === 'interlude' ||
-    displayItems[activeDisplayIndex - 1].type === 'interlude'
-  ) {
+  const groupStartIndex = getDisplayLineGroupStartIndex(displayItems, activeDisplayIndex);
+  const previousGroupItem = displayItems[groupStartIndex - 1];
+  if (currentItem.type === 'interlude' || previousGroupItem?.type === 'interlude') {
     return getInterludeSpring(
       displayItems.some((item) => item.type === 'line' && item.line.words.length > 0),
     );
@@ -101,11 +103,20 @@ export function getAnimatedLyricsSpringParams({
   let nextMainStartMs = currentStartMs;
   let previousGroupEndMs: number | null = null;
   let hasPreviousMain = false;
+  const currentLineId = currentItem.line.id;
   // 取实际演唱词尾，避免 <p> 延长时间和压缩后的视觉词尾影响节奏判断。
   // 同时保留此前仍在演唱的重叠声部、背景和声的尾部。
   for (let index = activeDisplayIndex - 1; index >= 0; index--) {
     const item = displayItems[index];
     if (item.type === 'interlude') break;
+    // 前置到本行上方的和声属于当前组，不能算成上一组的结尾。
+    if (
+      item.type === 'line' &&
+      item.line.role === 'background' &&
+      item.line.parent_id === currentLineId
+    ) {
+      continue;
+    }
     // 换行取决于上一主唱行的词尾；无真实行尾的逐行歌词使用固定弹簧。
     if (
       !hasPreviousMain &&
@@ -178,11 +189,7 @@ export function getAnimatedLyricsMotionDelays({
 
   let baseDelay = 0.05;
   displayItems.forEach((item, index) => {
-    const parentIndex = parentDisplayIndexMap.get(index);
-    if (parentIndex !== undefined) {
-      delays[index] = delays[parentIndex];
-      return;
-    }
+    if (parentDisplayIndexMap.has(index)) return;
     delays[index] = delay;
     // 背景和声与父行只算一组，间奏占位不额外增加一个歌词组。
     if (item.type === 'interlude') return;
@@ -190,6 +197,10 @@ export function getAnimatedLyricsMotionDelays({
       delay += baseDelay;
       if (index >= activeDisplayIndex) baseDelay /= 1.05;
     }
+  });
+  // 和声可以排在父行上方，父行的延迟在遍历时还没算出，遍历后统一复制。
+  parentDisplayIndexMap.forEach((parentIndex, index) => {
+    delays[index] = delays[parentIndex];
   });
   return delays;
 }

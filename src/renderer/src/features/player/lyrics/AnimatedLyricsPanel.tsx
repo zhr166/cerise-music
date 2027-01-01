@@ -37,6 +37,7 @@ import {
 import { lineSeekSpring } from '@/features/player/lyrics/animatedLyricsSpring';
 import {
   buildDisplayItems,
+  getDisplayLineGroupStartIndex,
   getLineCompressionHandoffStartMs,
   getLineKaraokeEndMs,
   getLineEndMsByIndex,
@@ -151,7 +152,10 @@ function AnimatedLyricsPanel({
       revealRevision,
     });
   const openInterludeIndex = (() => {
-    const candidateIndices = [activeDisplayIndex, activeDisplayIndex - 1];
+    const candidateIndices = [
+      activeDisplayIndex,
+      getDisplayLineGroupStartIndex(displayItems, activeDisplayIndex) - 1,
+    ];
     return (
       candidateIndices.find((displayIndex) => {
         const item = displayItems[displayIndex];

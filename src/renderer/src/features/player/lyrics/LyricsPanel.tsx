@@ -24,6 +24,7 @@ import {
 import LyricsLineItem from '@/features/player/lyrics/LyricsLineItem';
 import {
   buildDisplayItems,
+  getDisplayLineGroupStartIndex,
   getLineKaraokeEndMs,
   getLineCompressionHandoffStartMs,
   getLineEndMsByIndex,
@@ -441,7 +442,11 @@ export default function LyricsPanel({
     if (isUserScrolling) return;
     const snapOnReveal = pendingRevealRevision !== null;
     // 强制退场时先保留间奏位置，等三点收起再滚向歌词的最终焦点。
-    if (!snapOnReveal && exitingInterludeIndex === activeDisplayIndex - 1) return;
+    if (
+      !snapOnReveal &&
+      exitingInterludeIndex === getDisplayLineGroupStartIndex(displayItems, activeDisplayIndex) - 1
+    )
+      return;
     const offset = getAutoScrollOffset(activeDisplayIndex);
     // 间奏退场收起后，焦点行索引可能不变，但可见位置会随偏移改变。
     if (

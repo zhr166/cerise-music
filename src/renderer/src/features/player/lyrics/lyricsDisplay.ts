@@ -8,6 +8,7 @@ import {
 } from '@/features/player/lyrics/constants';
 import type { LyricsTimingStrategy } from '@/features/player/lyrics/timingStrategy';
 import type { DisplayItem } from '@/features/player/lyrics/types';
+import { isBackgroundLineFirst } from '@/utils/lyrics/backgroundLyricOrder';
 
 export interface ActiveLyricsState {
   focusIndex: number;
@@ -72,6 +73,26 @@ const getFirstMainLineDisplayIndex = (displayItems: DisplayItem[]) => {
   const index = displayItems.findIndex((item) => item.type === 'line' && item.line.role === 'main');
   return index >= 0 ? index : 0;
 };
+
+/** 当前显示项所在组的第一项；排在主行上方的和声也属于该组。 */
+export function getDisplayLineGroupStartIndex(displayItems: DisplayItem[], displayIndex: number) {
+  const currentItem = displayItems[displayIndex];
+  if (currentItem?.type !== 'line') return displayIndex;
+  let startIndex = displayIndex;
+  while (startIndex > 0) {
+    const previousItem = displayItems[startIndex - 1];
+    if (
+      previousItem?.type === 'line' &&
+      previousItem.line.role === 'background' &&
+      previousItem.line.parent_id === currentItem.line.id
+    ) {
+      startIndex--;
+    } else {
+      break;
+    }
+  }
+  return startIndex;
+}
 
 const getPreFirstLineState = (
   displayItems: DisplayItem[],
@@ -537,7 +558,12 @@ export function getActiveLyricsState(
   if (interludeIndex >= 0) {
     const item = displayItems[interludeIndex];
     if (item.type === 'interlude' && currentMs >= item.endMs - interludeNextLineFocusLeadMs) {
-      const focusIndex = Math.min(displayItems.length - 1, interludeIndex + 1);
+      const nextMainIndex = displayItems.findIndex(
+        (nextItem, index) =>
+          index > interludeIndex && nextItem.type === 'line' && nextItem.line.role === 'main',
+      );
+      const focusIndex =
+        nextMainIndex >= 0 ? nextMainIndex : Math.min(displayItems.length - 1, interludeIndex + 1);
       return { focusIndex, activeIndices: new Set([focusIndex]) };
     }
     return { focusIndex: interludeIndex, activeIndices: new Set([interludeIndex]) };
@@ -693,7 +719,7 @@ export function buildDisplayItems(
     };
   });
 
-  // 按时间轴排序构建显示顺序：主唱行按 start_time_ms 升序，背景行紧跟父行。
+  // 按时间轴排序构建显示顺序：主唱行按 start_time_ms 升序。
   // TTML 文档中不同 agent 的 <p> 可能交替排列（如 v1 连续三句后跟 v2），
   // 但时间轴上 v2 行可能穿插在 v1 行之间，需要按实际演唱时间排列。
   const sortedIndices: number[] = [];
@@ -731,15 +757,21 @@ export function buildDisplayItems(
     if (bStart === null) return 1;
     return aStart - bStart || a - b;
   });
-  // 展开：主唱行后紧跟其背景行
-  const traversalOrder: number[] = [];
-  for (const idx of sortedIndices) {
-    traversalOrder.push(idx);
-    const children = childIndices.get(idx);
-    if (children) traversalOrder.push(...children);
-  }
+  // 展开：背景行与主行同组。背景首个词早于主行时排在主行前面，其余情况紧跟主行后面。
+  const groups = sortedIndices.map((index) => {
+    const children = childIndices.get(index) ?? [];
+    const line = displayLines[index];
+    const leading: number[] = [];
+    const trailing: number[] = [];
+    for (const childIndex of children) {
+      if (isBackgroundLineFirst(displayLines[childIndex], line)) leading.push(childIndex);
+      else trailing.push(childIndex);
+    }
+    return { index, leading, trailing };
+  });
 
-  for (const index of traversalOrder) {
+  for (const group of groups) {
+    const index = group.index;
     const line = displayLines[index];
     const isTimelineLine = line.role === 'main';
 
@@ -765,8 +797,6 @@ export function buildDisplayItems(
       });
     }
 
-    items.push({ type: 'line', line, lineIndex: index });
-
     if (
       hasTimestamps &&
       isTimelineLine &&
@@ -776,7 +806,7 @@ export function buildDisplayItems(
     ) {
       const gapMs = line.start_time_ms - pendingEndMs;
       if (gapMs >= interludeThresholdMs) {
-        items.splice(items.length - 1, 0, {
+        items.push({
           type: 'interlude',
           afterLineIndex: lastLyricLineIndex,
           startMs: pendingEndMs,
@@ -784,6 +814,14 @@ export function buildDisplayItems(
           endMs: line.start_time_ms,
         });
       }
+    }
+
+    for (const childIndex of group.leading) {
+      items.push({ type: 'line', line: displayLines[childIndex], lineIndex: childIndex });
+    }
+    items.push({ type: 'line', line, lineIndex: index });
+    for (const childIndex of group.trailing) {
+      items.push({ type: 'line', line: displayLines[childIndex], lineIndex: childIndex });
     }
 
     if (isTimelineLine) {
