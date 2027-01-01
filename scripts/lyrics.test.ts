@@ -227,9 +227,14 @@ await test('word timing matches a duplicate key to its own following background'
 await test('word timing leaves a main line without word timing unchanged', () => {
   const main = makeLine('main', 'main', 1500, 3000, null);
   const background = makeLine('bg', 'background', 1000, 1800, 1000, 1800, 'main');
-  const synced = synchronizeWordTimingLineStarts([main, background], 'word');
-  assert.equal(synced[0]?.start_time_ms, 1500);
-  assert.equal(isBackgroundLineFirst(synced[1]!, synced[0]!), true);
+  const [syncedMain, syncedBackground] = synchronizeWordTimingLineStarts(
+    [main, background],
+    'word',
+  );
+  assert.ok(syncedMain);
+  assert.ok(syncedBackground);
+  assert.equal(syncedMain.start_time_ms, 1500);
+  assert.equal(isBackgroundLineFirst(syncedBackground, syncedMain), true);
 });
 
 await test('blank timed lines are filtered individually', () => {
